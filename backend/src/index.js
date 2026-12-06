@@ -19,7 +19,7 @@ const PAGES = { '/': 'index.html', '/index.html': 'index.html', '/privacy.html':
 function mountSite(app, publicUrl) {
   // 検索エンジン向け。管理サイトとAPIはインデックスさせない
   app.get('/robots.txt', (_req, res) =>
-    res.type('text/plain').send(`User-agent: *\nDisallow: /admin/\nDisallow: /api/\nDisallow: /auth/\nSitemap: ${publicUrl}/sitemap.xml\n`));
+    res.type('text/plain').send(`User-agent: *\nDisallow: /admin/\nDisallow: /api/\nDisallow: /auth/\nDisallow: /play/\nSitemap: ${publicUrl}/sitemap.xml\n`));
   app.get('/sitemap.xml', (_req, res) =>
     res.type('application/xml').send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${publicUrl}/</loc></url></urlset>\n`));
   app.get(Object.keys(PAGES), (req, res, next) => {
@@ -29,6 +29,13 @@ function mountSite(app, publicUrl) {
 </head>`);
       res.set({ 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': GA_ID ? CSP_GA : CSP_BASE, 'X-Content-Type-Options': 'nosniff' }).send(html);
     });
+  });
+  // 共有用のリンク(/play/<サーバーID>)。ランチャーを packhearth:// で呼び出す中継ページ。
+  // サーバーの情報はここでは出さない(誰でも開けるため)。参加しているかはランチャー側で確認する
+  app.get('/play/:id', (req, res, next) => {
+    if (!/^\d{1,9}$/.test(req.params.id)) return next();
+    res.set({ 'Content-Security-Policy': CSP_BASE, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'public, max-age=300' });
+    res.sendFile(path.join(siteDir, 'play.html'));
   });
   app.use((_req, res, next) => {
     res.set('Content-Security-Policy', GA_ID ? CSP_GA : CSP_BASE);
