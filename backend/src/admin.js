@@ -90,10 +90,12 @@ function mountAdmin(app, { clientId, clientSecret, publicUrl }) {
       } else {
         const role = db.getMemberRole(g.id, uid);
         if (role) out.push({ ...g, role, granted: true });
+        // 開発者は、参加しているだけ(管理権限なし)のDiscordサーバーでも、パック未登録を含めて編集者として編集できる
+        else if (DEVELOPERS.has(uid)) out.push({ id: g.id, name: g.name, iconUrl: dc.publicGuild(g).icon, role: 'editor', granted: false, viaDeveloper: true });
       }
     }
-    // 開発者は、自分が管理していないDiscordサーバーでも、パックが登録されていれば編集者として編集できる
-    // (メンバー管理・招待URLはできない。参加していないサーバーも含むため、名前とアイコンは記録済みのものを使う)
+    // 開発者は、参加していないDiscordサーバーでも、パックが登録されていれば編集者として編集できる
+    // (メンバー管理・招待URLはできない。名前とアイコンは記録済みのものを使う)
     if (DEVELOPERS.has(uid)) {
       const have = new Set(out.map((g) => g.id));
       for (const d of db.devGuilds()) {
