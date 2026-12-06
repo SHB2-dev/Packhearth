@@ -7,6 +7,8 @@ const LOADERS = ['vanilla', 'fabric', 'quilt', 'forge', 'neoforge'];
 const MRPACK_DEPS = { 'fabric-loader': 'fabric', 'quilt-loader': 'quilt', forge: 'forge', neoforge: 'neoforge' };
 const UA = { 'User-Agent': 'packhearth-launcher' };
 const STATE_NAME = '.pack-state.json';
+// 導入方法を変えたら上げる(古い方法で入れたパックを、自動更新オフでも一度入れ直すため)
+const LAYOUT_VERSION = 2;
 const MAX_DOWNLOAD = 1.2e9; // これを超えるパックは拒否
 const MAX_UNPACKED = 4 * 1024 ** 3;
 const MAX_ENTRIES = 50000;
@@ -238,6 +240,16 @@ async function resolveRaw(entry, cacheDir, log, ctx) {
     case 'zip': {
       const buf = await cachedDownload(entry.source, cacheDir, false);
       const zip = openZip(buf);
+      // 「zip」として登録されていても、中身が CurseForge / Modrinth のパック形式なら、その形式として導入する。
+      // (そのまま展開すると MOD 本体がダウンロードされず、設定なども overrides/ の下に入ってしまう)
+      if (zip.getEntry('modrinth.index.json')) {
+        log('zip の中身が Modrinth のパック形式なので、その形式で導入します');
+        return mrpackFromZip(zip, buf, 'mrpack (zip)');
+      }
+      if (isCurseforgeManifest(readJson(zip, 'manifest.json'))) {
+        log('zip の中身が CurseForge のパック形式なので、その形式で導入します');
+        return curseforgeFromZip(zip, buf, ctx, log, 'CurseForge (zip)');
+      }
       // 管理者がバージョン/ローダーを指定していればそれを優先。空欄・自動なら zip の中身から判定する
       const auto = !entry.minecraft || !entry.loader || entry.loader === 'auto';
       const meta = auto ? detectPackMeta(zip) : null;
@@ -246,7 +258,7 @@ async function resolveRaw(entry, cacheDir, log, ctx) {
         throw new Error('zip の中身から Minecraft のバージョンを判定できませんでした。管理者に、管理サイトでバージョンの指定を依頼してください');
       }
       const loader = entry.loader && entry.loader !== 'auto' ? entry.loader : (meta?.loader || 'vanilla');
-      const hasMods = zip.getEntries().some((e) => /(^|\/)mods\/[^/]+\.jar$/i.test(e.entryName));
+      const hasMods = zip.getEntries().some((e) => /(^|\/)mods\/[^/]+\.jar$/i.test(e.entryName.replace(/\\/g, '/')));
       if (loader === 'vanilla' && !meta?.loader && hasMods && entry.loader === 'auto') {
         throw new Error('zip の MOD から MOD ローダー(Fabric / Forge など)を判定できませんでした。管理者に、ローダーの指定を依頼してください');
       }
@@ -291,7 +303,10 @@ async function modrinthLatest(slug, versionId) {
 
 async function resolveMrpack(url, cacheDir, immutable, label) {
   const buf = await cachedDownload(url, cacheDir, immutable);
-  const zip = openZip(buf);
+  return mrpackFromZip(openZip(buf), buf, label);
+}
+
+function mrpackFromZip(zip, buf, label) {
   const indexEntry = zip.getEntry('modrinth.index.json');
   if (!indexEntry) throw new Error('modrinth.index.json が見つかりません(.mrpack ではない?)');
   const index = JSON.parse(indexEntry.getData().toString('utf8'));
@@ -326,7 +341,17 @@ async function resolveCurseforge(source, cacheDir, ctx, log, fileId) {
   }
   log('CurseForge パックを取得中');
   const buf = await cachedDownload(url, cacheDir, immutable);
-  const zip = openZip(buf);
+  return curseforgeFromZip(openZip(buf), buf, ctx, log, label);
+}
+
+// CurseForge のパックの manifest.json か(MOD の fileID 一覧を持つ)
+function isCurseforgeManifest(m) {
+  return !!(m && typeof m.minecraft?.version === 'string' && Array.isArray(m.files)
+    && (m.manifestType === 'minecraftModpack' || m.files.some((f) => f && f.fileID != null)));
+}
+
+async function curseforgeFromZip(zip, buf, ctx, log, label) {
+  if (!ctx.curseforge) throw new Error('CurseForge パックの取得には Discord ログインが必要です');
   const me = zip.getEntry('manifest.json');
   if (!me) throw new Error('manifest.json が見つかりません(CurseForge のパックzipではない?)');
   const m = JSON.parse(me.getData().toString('utf8'));
@@ -416,6 +441,17 @@ async function resolveFtb(source, log, versionId) {
   };
 }
 
+// 削除で空になったフォルダを、ゲームフォルダの手前まで消す
+function removeEmptyDirs(dir, gameDir) {
+  const root = path.resolve(gameDir);
+  for (let d = path.resolve(dir); d !== root && d.startsWith(root + path.sep); d = path.dirname(d)) {
+    try {
+      if (fs.readdirSync(d).length) return;
+      fs.rmdirSync(d);
+    } catch { return; }
+  }
+}
+
 function readState(gameDir) {
   try { return JSON.parse(fs.readFileSync(path.join(gameDir, STATE_NAME), 'utf8')); } catch { return {}; }
 }
@@ -425,7 +461,10 @@ async function syncFiles(resolved, gameDir, log, onProgress) {
   const state = readState(gameDir);
   const newPaths = new Set(resolved.extracted || []);
   const todo = [];
-  const packChanged = resolved.packHash !== (state.packHash ?? null);
+  const prevManaged = new Set(state.managed || []);
+  // パックが同じでも、展開先の構成が前回と違う(例: zip を CurseForge 形式として扱うようになった)ときは展開し直す
+  const packChanged = resolved.packHash !== (state.packHash ?? null)
+    || (resolved.extracted || []).some((p) => !prevManaged.has(p));
   for (const f of resolved.files) {
     const dest = safeJoin(gameDir, f.path);
     newPaths.add(f.path);
@@ -463,7 +502,7 @@ async function syncFiles(resolved, gameDir, log, onProgress) {
   for (const p of state.managed || []) {
     if (newPaths.has(p)) continue;
     const dest = safeJoin(gameDir, p);
-    if (fs.existsSync(dest)) { fs.unlinkSync(dest); removed++; log(`削除: ${p}`); }
+    if (fs.existsSync(dest)) { fs.unlinkSync(dest); removed++; log(`削除: ${p}`); removeEmptyDirs(path.dirname(dest), gameDir); }
   }
   const modsDir = path.join(gameDir, 'mods');
   if (resolved.strictMods && fs.existsSync(modsDir)) {
@@ -481,7 +520,7 @@ async function syncFiles(resolved, gameDir, log, onProgress) {
     // 自動更新がオフ(固定)のとき、パックを取得し直さずに起動するための、導入済みの版の情報
     meta: {
       fingerprint: resolved.fingerprint, minecraft: resolved.minecraft, loader: resolved.loader,
-      loaderVersion: resolved.loaderVersion, label: resolved.label,
+      loaderVersion: resolved.loaderVersion, label: resolved.label, layout: LAYOUT_VERSION,
     },
   }));
   return { downloaded: todo.length, removed, packChanged, firstRun: !('packHash' in state) };
@@ -491,6 +530,8 @@ async function syncFiles(resolved, gameDir, log, onProgress) {
 function readInstalled(gameDir, entry) {
   const m = readState(gameDir).meta;
   if (!m || m.fingerprint !== entryFingerprint(entry) || !m.minecraft) return null;
+  // 古い版のランチャーが入れた zip パックは、CurseForge 形式などを正しく展開できていないことがあるので一度入れ直す
+  if (entry.type === 'zip' && (m.layout || 0) < LAYOUT_VERSION) return null;
   return { ...m, files: [], strictMods: false };
 }
 
