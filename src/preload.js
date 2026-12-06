@@ -20,5 +20,6 @@ contextBridge.exposeInMainWorld('api', {
   installUpdate: call('install-update'),
   ping: call('ping'),
   appVersion: call('app-version'),
+  takeLink: call('take-link'),
   on: (ch, fn) => ipcRenderer.on(ch, (_e, d) => fn(d)),
 });

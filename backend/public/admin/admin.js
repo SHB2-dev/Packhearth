@@ -209,6 +209,9 @@ $('#testAddr').onclick = async () => {
   }
 };
 
+// 共有用リンク(/play/<ID>)。管理サイト(/admin/)と同じ場所で配信している
+const playLink = (id) => `${location.origin}${location.pathname.replace(/\/admin(\/.*)?$/, '')}/play/${id}`;
+
 // 推奨メモリ。一覧にない値(APIなどで保存された値)も選択肢に残す
 function setMemory(v) {
   const sel = form.memory;
@@ -261,6 +264,10 @@ async function loadServers() {
     if (s.description) main.append(el('div', 'srv-addr', s.description));
 
     const actions = el('div', 'srv-actions');
+    // Discord などに貼るリンク。押すとランチャーが開いて、このサーバーのパックを導入・起動する
+    const link = el('button', 'btn ghost sm', 'リンクをコピー');
+    link.title = 'Discordなどに貼ると、押すだけでランチャーが開いて、このサーバーを起動できます';
+    link.onclick = () => copyText(playLink(s.id), link);
     const edit = el('button', 'btn ghost sm', '編集');
     edit.onclick = () => showForm(s);
     const del = el('button', 'btn danger sm', '削除');
@@ -269,7 +276,7 @@ async function loadServers() {
       try { await api('DELETE', `/guilds/${forGuild}/servers/${s.id}`); toast('削除しました'); loadServers(); }
       catch (err) { toast(err.message, 'bad'); }
     };
-    actions.append(edit, del);
+    actions.append(link, edit, del);
     card.append(main, actions);
     list.append(card);
   }

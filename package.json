@@ -45,6 +45,14 @@
       }
     ],
     "artifactName": "Packhearth-${version}-${os}-${arch}.${ext}",
+    "protocols": [
+      {
+        "name": "Packhearth",
+        "schemes": [
+          "packhearth"
+        ]
+      }
+    ],
     "win": {
       "target": [
         {

@@ -25,6 +25,43 @@ if (app.isPackaged && !BACKEND_URL.startsWith('https://')) {
 }
 const REDIRECT_PORT = 53682; // Discord の OAuth2 Redirects に http://127.0.0.1:53682/callback を登録
 
+// ---- リンクからの起動(packhearth://play/<サーバーID>) ----
+// Discord などに貼った https のリンク(バックエンドの /play/<ID>)を開くと、ブラウザからこのスキームでランチャーが呼ばれる
+const PROTOCOL = 'packhearth';
+// ランチャーは1つだけ起動する。2つ目(リンクから呼ばれたもの)は、リンクを1つ目に渡してすぐ終わる
+if (!app.requestSingleInstanceLock()) app.exit(0);
+if (process.defaultApp && process.argv.length >= 2) {
+  // 開発中(electron . で起動)は、electron 本体にこのアプリのパスを渡して起動してもらう
+  app.setAsDefaultProtocolClient(PROTOCOL, process.execPath, [path.resolve(process.argv[1])]);
+} else {
+  app.setAsDefaultProtocolClient(PROTOCOL);
+}
+// 受け付けるのは「指定のサーバーを開いて起動する」だけ。それ以外の形のリンクは無視する
+function parseLink(url) {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== `${PROTOCOL}:`) return null;
+    const parts = [u.hostname, ...u.pathname.split('/')].filter(Boolean);
+    if (parts[0] === 'play' && /^\d{1,9}$/.test(parts[1] || '')) return { action: 'play', id: Number(parts[1]) };
+  } catch { /* 不正なURL */ }
+  return null;
+}
+const linkFromArgv = (argv) => argv.find((a) => typeof a === 'string' && a.startsWith(`${PROTOCOL}://`));
+let pendingLink = parseLink(linkFromArgv(process.argv) || ''); // 画面の準備ができる前に届いたリンク
+let rendererReady = false;
+function handleLink(url) {
+  const link = parseLink(url || '');
+  if (!link) return;
+  if (win && !win.isDestroyed()) {
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  }
+  if (rendererReady) send('link', link); else pendingLink = link;
+}
+app.on('second-instance', (_e, argv) => handleLink(linkFromArgv(argv))); // Windows / Linux
+app.on('open-url', (e, url) => { e.preventDefault(); handleLink(url); }); // macOS
+
 // Windows の通知(トースト)に必要。インストーラーの appId(package.json の build.appId)と同じ値にする
 app.setAppUserModelId('dev.shb2.packhearth');
 
@@ -375,6 +412,13 @@ async function pingCached(address) {
 }
 ipcMain.handle('ping', (_e, address) => (parseAddress(address) ? pingCached(String(address)) : { online: false }));
 
+// 画面の準備ができたら、起動時に受け取ったリンクを渡す(以降は 'link' で直接送る)
+ipcMain.handle('take-link', () => {
+  rendererReady = true;
+  const l = pendingLink;
+  pendingLink = null;
+  return l;
+});
 ipcMain.handle('open-releases', () => openReleases());
 ipcMain.handle('install-update', () => installUpdate());
 ipcMain.handle('app-version', () => app.getVersion());
@@ -545,6 +589,7 @@ app.whenReady().then(() => {
   // 画面は同梱のHTMLのみ。外部ページへの遷移や新規ウィンドウは許可しない
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.webContents.on('did-start-loading', () => { rendererReady = false; }); // 再読み込み中に届いたリンクは取っておく
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.webContents.once('did-finish-load', () => setupUpdater({ getWindow: () => win, send, log, isNotifyEnabled: () => loadSettings().notifyUpdates !== false }));
 });

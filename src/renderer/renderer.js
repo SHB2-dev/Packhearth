@@ -8,6 +8,8 @@ let myList = [];
 let view = 'home'; // 'home' | guild id
 let selectedId = null;
 let busy = false;
+let pendingLink = null; // Discord のログイン待ち
+let pendingPlay = null; // Minecraft のログイン待ち(ログイン情報の復元中も含む)
 
 const MAX_LOG_CHARS = 20000; // ログが長くなりすぎないよう、古い行から捨てる
 const addLog = (m) => {
@@ -56,12 +58,20 @@ function describe(s) {
   return kinds[s.type] + loader + pinned + (s.address ? ` · ${s.address}` : '');
 }
 
+// 画面上部のお知らせ(リンクから開いたときに、次に何をすればよいかを出す)
+function notice(text) {
+  $('notice').textContent = text || '';
+  $('notice').hidden = !text;
+}
+
 function setAccount(a) {
   account = a || null;
   $('acct').textContent = account ? account.name : '未ログイン';
   $('ms').hidden = !!account;
   $('msout').hidden = !account;
   refreshPlay();
+  // リンクから開いて、Minecraft のログイン待ちだったサーバーを起動する
+  if (account && pendingPlay != null) { const id = pendingPlay; pendingPlay = null; if (id === selectedId) play(); }
 }
 function setDiscord(u) {
   discord = u;
@@ -186,6 +196,38 @@ function render() {
   refreshPlay();
 }
 
+// ---- リンク(packhearth://play/<ID>)から開いたとき: マイリストに追加して選び、そのまま起動する ----
+const openLink = guard(async (link) => {
+  if (!link || link.action !== 'play') return;
+  if (!discord) {
+    pendingLink = link;
+    notice('リンクのサーバーを開くには、左の「Discordでログイン」を押してください。');
+    return;
+  }
+  pendingLink = null;
+  if (!groups.some((g) => g.servers.some((s) => s.id === link.id))) ({ groups, myList } = await api.listGuilds());
+  const g = groups.find((x) => x.servers.some((s) => s.id === link.id));
+  if (!g) {
+    render();
+    notice('リンクのサーバーが見つかりませんでした。そのDiscordサーバーに参加しているか、サーバーが削除されていないか確認してください。');
+    return;
+  }
+  myList = await api.addServer(link.id);
+  selectedId = link.id;
+  view = 'home';
+  render();
+  if (busy) { notice(`「${g.guild.name}」のサーバーを選びました。いまの処理が終わったら「プレイ」を押してください。`); return; }
+  if (!account) {
+    pendingPlay = link.id;
+    notice($('acct').textContent === 'ログイン情報を復元中...'
+      ? 'ログイン情報を復元しています。終わるとそのまま起動します。'
+      : 'Minecraft にログインすると、そのまま起動します。');
+    return;
+  }
+  notice('');
+  await play();
+});
+
 const reload = guard(async () => {
   if (!discord) return;
   ({ groups, myList } = await api.listGuilds());
@@ -205,8 +247,10 @@ const reload = guard(async () => {
   else if (init.restoring) $('acct').textContent = 'ログイン情報を復元中...'; // 保存してあるログインを、裏で復元している
   myList = init.myList;
   render();
-  reload();
+  await reload();
+  openLink(await api.takeLink()); // リンクから起動された場合
 })();
+api.on('link', (l) => openLink(l)); // 起動中にリンクを開いた場合
 
 api.on('log', addLog);
 api.on('my-list', (l) => { myList = l; render(); }); // 起動時の確認でメモリ設定が変わった
@@ -258,7 +302,11 @@ api.on('closed', (c) => { addLog(`ゲーム終了 (code ${c})`); busy = false; r
 
 $('home').onclick = () => { view = 'home'; render(); };
 $('reload').onclick = reload;
-$('dcin').onclick = guard(async () => { setDiscord(await api.loginDiscord()); await reload(); });
+$('dcin').onclick = guard(async () => {
+  setDiscord(await api.loginDiscord());
+  await reload();
+  if (pendingLink) openLink(pendingLink); else notice('');
+});
 $('dcout').onclick = guard(async () => { await api.logoutDiscord(); setDiscord(null); groups = []; render(); });
 $('ms').onclick = guard(async () => setAccount(await api.loginMicrosoft()));
 $('msout').onclick = guard(async () => { await api.logoutMinecraft(); setAccount(null); });
@@ -277,7 +325,10 @@ $('logUpload').onclick = guard(async () => {
   if (url) addLog(`ログをアップロードしました: ${url}`);
 });
 $('admin').onclick = guard(() => api.openAdmin());
-$('play').onclick = guard(async () => {
+const play = guard(async () => {
+  if (busy) return;
+  notice('');
   busy = true; refreshPlay();
   if (!(await api.play(selectedId))) { busy = false; refreshPlay(); }
 });
+$('play').onclick = play;
