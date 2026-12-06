@@ -439,6 +439,35 @@ async function confirmTrust(entry, settings) {
   return true;
 }
 
+// 管理者が設定した推奨メモリを知らせる。割り当てが足りなければ、推奨値で起動するか確認する
+// 戻り値: 起動に使う構成ごとのメモリ指定(item.memory 相当)。キャンセルなら false
+const gbText = (v) => String(v).replace(/G$/i, ' GB');
+async function confirmMemory(entry, item, settings) {
+  const rec = MEMORY_RE.test(entry.memory || '') ? entry.memory : null;
+  if (!rec) return item.memory;
+  const { max } = pickMemory(item.memory, settings);
+  log(`このサーバーの推奨メモリ: ${gbText(rec)}(いまの割り当て: ${gbText(max)})`);
+  if (toMb(max) >= toMb(rec) || item.memoryAck === rec) return item.memory;
+  const totalGb = os.totalmem() / gib;
+  const short = totalGb < parseInt(rec, 10) + 1; // OS などの分を1GBほど残せない
+  const { response, checkboxChecked } = await dialog.showMessageBox(win, {
+    type: 'warning', title: 'メモリの確認',
+    buttons: [`${gbText(rec)} で起動`, `このまま (${gbText(max)}) 起動`, 'キャンセル'], defaultId: short ? 1 : 0, cancelId: 2,
+    message: `「${entry.name}」の推奨メモリは ${gbText(rec)} です`,
+    detail: `いまの割り当ては ${gbText(max)} で、推奨より少ないため、重くなったり落ちたりすることがあります。` +
+      `\n「${gbText(rec)} で起動」を選ぶと、このサーバーのメモリ設定も ${gbText(rec)} に変更します。` +
+      (short ? `\n\nこのパソコンのメモリ(約 ${Math.round(totalGb)} GB)では、推奨値を割り当てると、パソコン全体が重くなるおそれがあります。` : ''),
+    checkboxLabel: 'このサーバーでは、次から確認しない(推奨値が変わったら、また確認します)',
+  });
+  if (response === 2) return false;
+  const memory = response === 0 ? rec : item.memory;
+  const myList = loadSettings().myList.map((i) => (i.id === item.id
+    ? { ...i, memory, ...(checkboxChecked || response === 0 ? { memoryAck: rec } : {}) } : i));
+  saveSettings({ myList });
+  send('my-list', myList);
+  return memory;
+}
+
 ipcMain.handle('play', async (_e, id) => {
   if (!mcAccount) throw new Error('先に Minecraft アカウントでログインしてください');
   try { await ensureMinecraftToken(); } catch { throw new Error('Minecraft のログインの有効期限が切れました。もう一度ログインしてください'); }
@@ -458,6 +487,8 @@ ipcMain.handle('play', async (_e, id) => {
     log('最新情報を取得できないため、保存済みの設定で起動します');
   }
   if (!(await confirmTrust(entry, settings))) return false;
+  const memory = await confirmMemory(entry, item, settings);
+  if (memory === false) return false;
 
   if (!Number.isInteger(entry.id)) throw new Error('サーバー情報が不正です');
   const root = dataDir();
@@ -523,7 +554,7 @@ ipcMain.handle('play', async (_e, id) => {
     root,
     javaPath: javaBins.gameJava,
     version: { number: resolved.minecraft, type: 'release', custom },
-    memory: pickMemory(item.memory, settings),
+    memory: pickMemory(memory, settings),
     overrides: { gameDirectory: gameDir },
     // Forge 1.17+ / NeoForge に必要なモジュールパスや --add-opens など(起動ライブラリは自前では付けない)
     customArgs: custom ? loaderJvmArgs(root, custom) : undefined,

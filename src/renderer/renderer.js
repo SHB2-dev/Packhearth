@@ -110,6 +110,15 @@ function memoryRow(item) {
   sel.onclick = (e) => e.stopPropagation(); // カードの選択を邪魔しない
   sel.onchange = guard(async () => { myList = await api.setMemory(item.id, sel.value); });
   row.append(sel);
+  // 管理者が設定した推奨メモリ。実際の割り当てが足りなければ目立たせる
+  const rec = /^\d+G$/.test(item.entry.memory || '') ? item.entry.memory : null;
+  if (rec) {
+    const cur = item.memory || defaultMemory;
+    const low = parseInt(cur, 10) < parseInt(rec, 10);
+    const hint = el('span', `memrec${low ? ' low' : ''}`, `推奨 ${rec.replace('G', ' GB')}${low ? '(不足)' : ''}`);
+    hint.title = low ? '割り当てが、サーバーの推奨より少なくなっています' : 'サーバーの管理者が設定した推奨メモリ';
+    row.append(hint);
+  }
   return row;
 }
 
@@ -244,6 +253,7 @@ const reload = guard(async () => {
 api.on('link', (l) => openLink(l)); // 起動中にリンクを開いた場合
 
 api.on('log', addLog);
+api.on('my-list', (l) => { myList = l; render(); }); // 起動時の確認でメモリ設定が変わった
 api.on('account', (a) => setAccount(a)); // 保存してあったログインの復元が終わった(失敗なら null)
 // ランチャーのバージョンアップの案内バー。状態ごとにボタンの役割が変わる
 //   manual: ダウンロードページを開く / ready: 今すぐ再起動して更新 / downloading: ボタンなし
