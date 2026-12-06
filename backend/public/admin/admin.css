@@ -76,6 +76,7 @@ input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent)}
 .badge,.tag{display:inline-block;padding:1px 9px;border-radius:999px;font-size:12px;background:var(--line);color:#c4c9d8;line-height:1.7}
 .badge.admin{background:#1c3b2c;color:#7fe0ae}
 .badge.editor{background:#2a2f4a;color:#a9b8ff}
+.badge.dev,.tag.dev{background:#3d3220;color:#f0c47a}
 .tag{font-size:11px}
 
 /* ---- 選んだサーバーのパネル ---- */
