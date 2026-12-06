@@ -197,6 +197,11 @@ module.exports = {
     if (!label) db.prepare('DELETE FROM guild_labels WHERE guild_id=?').run(guildId);
     else db.prepare('INSERT INTO guild_labels (guild_id,label) VALUES (?,?) ON CONFLICT(guild_id) DO UPDATE SET label=excluded.label').run(guildId, label);
   },
+  // 開発者が管理サイトで編集できるDiscordサーバー(パックが登録されているもの)。名前は記録済みの名前 → メモ の順で使う
+  devGuilds: () => db.prepare(`
+    SELECT DISTINCT s.guild_id AS id, g.name AS name, g.icon AS icon, l.label AS label
+    FROM servers s LEFT JOIN guilds_seen g ON g.guild_id = s.guild_id
+    LEFT JOIN guild_labels l ON l.guild_id = s.guild_id`).all(),
   unnamedGuildIds: () => db.prepare('SELECT DISTINCT s.guild_id AS id FROM servers s LEFT JOIN guilds_seen g ON g.guild_id=s.guild_id WHERE g.name IS NULL').all().map((r) => r.id),
   devUsage: () => {
     const now = Date.now();

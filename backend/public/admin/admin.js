@@ -63,6 +63,7 @@ function guildIcon(g) {
 
 // 権限の表示。admin かつ granted でない人 = Discordの管理権限を持つ人
 function roleInfo(g) {
+  if (g.viaDeveloper) return ['開発者(編集のみ)', 'dev'];
   if (g.role === 'admin') return g.granted ? ['管理者', 'admin'] : ['Discord管理者', 'admin'];
   return ['編集者', 'editor'];
 }
@@ -447,8 +448,11 @@ const clearInvite = () => { try { sessionStorage.removeItem('invite'); } catch {
     b.setAttribute('role', 'listitem');
     b.append(guildIcon(g), el('span', 'gname', g.name));
     if (g.granted) b.append(el('small', 'tag', roleInfo(g)[0]));
+    else if (g.viaDeveloper) b.append(el('small', 'tag dev', '開発者'));
     b.onclick = () => selectGuild(g);
     nav.append(b);
   }
-  selectGuild(guilds.find((g) => g.id === joinedGuild) || guilds[0]);
+  // 開発者ダッシュボードの「管理サイトで開く」からは ?guild=<ID> で来る
+  const wanted = joinedGuild || new URLSearchParams(location.search).get('guild');
+  selectGuild(guilds.find((g) => g.id === wanted) || guilds[0]);
 })();

@@ -104,6 +104,10 @@ function render({ usage, downloads, generatedAt }) {
         };
         gc.append(btn);
       }
+      // 開発者は、パックが登録されているDiscordサーバーを管理サイトで編集できる(メンバー管理はできない)
+      const open = el('a', 'btn ghost sm', '管理サイトで開く');
+      open.href = `/admin/?guild=${encodeURIComponent(g.id)}`;
+      gc.append(open);
       cell.append(gc);
       tr.append(cell,
         el('td', 'num', fmtNum(g.servers)),

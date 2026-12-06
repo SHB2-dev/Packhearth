@@ -29,6 +29,10 @@ function mountAdmin(app, { clientId, clientSecret, publicUrl }) {
   const setCookie = (res, name, value, maxAge) =>
     res.append('Set-Cookie', `${name}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`);
 
+  // 開発者として見ているDiscordサーバーは、Discordから取った情報ではないので、名前の記録や利用者数の集計に使わない
+  const fromDiscord = (list) => list.filter((g) => !g.viaDeveloper);
+  const toPublic = (g) => (g.viaDeveloper ? { id: g.id, name: g.name, icon: g.iconUrl || null } : dc.publicGuild(g));
+
   const r = express.Router();
   r.use((_req, res, next) => {
     res.set('Content-Security-Policy', "default-src 'self'; img-src 'self' https://cdn.discordapp.com; frame-ancestors 'none'");
@@ -88,6 +92,15 @@ function mountAdmin(app, { clientId, clientSecret, publicUrl }) {
         if (role) out.push({ ...g, role, granted: true });
       }
     }
+    // 開発者は、自分が管理していないDiscordサーバーでも、パックが登録されていれば編集者として編集できる
+    // (メンバー管理・招待URLはできない。参加していないサーバーも含むため、名前とアイコンは記録済みのものを使う)
+    if (DEVELOPERS.has(uid)) {
+      const have = new Set(out.map((g) => g.id));
+      for (const d of db.devGuilds()) {
+        if (have.has(d.id)) continue;
+        out.push({ id: d.id, name: d.name || d.label || `(名前未取得) ${d.id}`, iconUrl: d.icon, role: 'editor', granted: false, viaDeveloper: true });
+      }
+    }
     return { out, all: guilds };
   };
   const guildOf = async (req, { adminOnly = false } = {}) => {
@@ -99,11 +112,11 @@ function mountAdmin(app, { clientId, clientSecret, publicUrl }) {
 
   r.get('/api/me', wrap(async (req, res) => {
     const { out } = await manageable(req);
-    db.recordSeen(req.session.user_id, out.map(dc.publicGuild)); // 利用状況の集計(IDはハッシュ化して保存)
+    db.recordSeen(req.session.user_id, fromDiscord(out).map(dc.publicGuild)); // 利用状況の集計(IDはハッシュ化して保存)
     res.json({
       user: { id: req.session.user_id, name: req.session.username },
       isDeveloper: DEVELOPERS.has(req.session.user_id),
-      guilds: out.map((g) => ({ ...dc.publicGuild(g), role: g.role, granted: g.granted })),
+      guilds: out.map((g) => ({ ...toPublic(g), role: g.role, granted: g.granted, viaDeveloper: !!g.viaDeveloper })),
     });
   }));
 
@@ -216,7 +229,7 @@ function mountAdmin(app, { clientId, clientSecret, publicUrl }) {
 
   r.post('/api/guilds/:gid/servers', wrap(async (req, res) => {
     const g = await guildOf(req);
-    db.recordGuildNames([dc.publicGuild(g)]);
+    db.recordGuildNames(fromDiscord([g]).map(dc.publicGuild));
     const { value, error } = await validate(req.body, { curseforge: cf.enabled() });
     if (error) return res.status(400).json({ error });
     if (db.countServers(req.params.gid) >= MAX_PER_GUILD) return res.status(400).json({ error: `1サーバーにつき${MAX_PER_GUILD}個までです` });
@@ -274,7 +287,7 @@ function mountAdmin(app, { clientId, clientSecret, publicUrl }) {
 
   r.put('/api/guilds/:gid/servers/:id', wrap(async (req, res) => {
     const g = await guildOf(req);
-    db.recordGuildNames([dc.publicGuild(g)]);
+    db.recordGuildNames(fromDiscord([g]).map(dc.publicGuild));
     const { value, error } = await validate(req.body, { curseforge: cf.enabled() });
     if (error) return res.status(400).json({ error });
     const before = db.getServer(Number(req.params.id));
