@@ -84,9 +84,9 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 `);
 
-const COLS = 'guild_id,name,description,address,alt_addresses,auto_connect,auto_update,source_type,source,minecraft,loader,loader_version,pack_version';
+const COLS = 'guild_id,name,description,address,alt_addresses,auto_connect,auto_update,source_type,source,minecraft,loader,loader_version,pack_version,memory';
 const joinAlt = (list) => (list || []).join('\n');
-const vals = (s) => [s.guildId, s.name, s.description, s.address, joinAlt(s.altAddresses), s.autoConnect ? 1 : 0, s.autoUpdate === false ? 0 : 1, s.type, s.source, s.minecraft, s.loader, s.loaderVersion, s.packVersion || ''];
+const vals = (s) => [s.guildId, s.name, s.description, s.address, joinAlt(s.altAddresses), s.autoConnect ? 1 : 0, s.autoUpdate === false ? 0 : 1, s.type, s.source, s.minecraft, s.loader, s.loaderVersion, s.packVersion || '', s.memory || ''];
 
 // 既存DBへの列追加(新規DBでは何もしない)
 if (!db.prepare('PRAGMA table_info(servers)').all().some((c) => c.name === 'alt_addresses')) {
@@ -113,6 +113,11 @@ if (!db.prepare('PRAGMA table_info(servers)').all().some((c) => c.name === 'pack
   db.exec("ALTER TABLE servers ADD COLUMN pack_version TEXT NOT NULL DEFAULT ''");
 }
 
+// 管理者が設定する推奨メモリ(例: "6G"。空 = 指定なし)。ランチャーが起動時に知らせる
+if (!db.prepare('PRAGMA table_info(servers)').all().some((c) => c.name === 'memory')) {
+  db.exec("ALTER TABLE servers ADD COLUMN memory TEXT NOT NULL DEFAULT ''");
+}
+
 // ユーザーIDは、このDB専用のランダムな値(salt)と合わせてハッシュ化して保存する。元のIDには戻せない
 function userHash(userId) {
   let salt = db.prepare("SELECT value FROM meta WHERE key='stats_salt'").get()?.value;
@@ -125,13 +130,13 @@ function userHash(userId) {
 
 module.exports = {
   addServer: (s, userId) =>
-    db.prepare(`INSERT INTO servers (${COLS},created_by,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    db.prepare(`INSERT INTO servers (${COLS},created_by,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(...vals(s), userId, Date.now()).lastInsertRowid,
   updateServer: (id, s) =>
     db.prepare(
-      `UPDATE servers SET name=?,description=?,address=?,alt_addresses=?,auto_connect=?,auto_update=?,source_type=?,source=?,minecraft=?,loader=?,loader_version=?,pack_version=?,updated_at=?
+      `UPDATE servers SET name=?,description=?,address=?,alt_addresses=?,auto_connect=?,auto_update=?,source_type=?,source=?,minecraft=?,loader=?,loader_version=?,pack_version=?,memory=?,updated_at=?
        WHERE id=? AND guild_id=?`
-    ).run(s.name, s.description, s.address, joinAlt(s.altAddresses), s.autoConnect ? 1 : 0, s.autoUpdate === false ? 0 : 1, s.type, s.source, s.minecraft, s.loader, s.loaderVersion, s.packVersion || '', Date.now(), id, s.guildId).changes,
+    ).run(s.name, s.description, s.address, joinAlt(s.altAddresses), s.autoConnect ? 1 : 0, s.autoUpdate === false ? 0 : 1, s.type, s.source, s.minecraft, s.loader, s.loaderVersion, s.packVersion || '', s.memory || '', Date.now(), id, s.guildId).changes,
   logAddress: (h) =>
     db.prepare('INSERT INTO address_history (server_id,guild_id,address,alt_addresses,changed_by,changed_by_name,changed_at) VALUES (?,?,?,?,?,?,?)')
       .run(h.serverId, h.guildId, h.address, joinAlt(h.altAddresses), h.userId, h.userName, Date.now()),

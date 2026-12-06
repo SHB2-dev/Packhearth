@@ -108,6 +108,10 @@ async function validate(body, { curseforge = false } = {}) {
     if (type === 'curseforge' && v.source.startsWith('https://')) return { error: 'CurseForge のパックzipのURLを直接指定した場合は、バージョンを選べません(zipのURL自体が版を表します)' };
     v.packVersion = pv;
   }
+  // 推奨メモリ(空 = 指定なし)。1G〜64G
+  const mem = str(b.memory, 4).toUpperCase();
+  if (mem && !/^([1-9]|[1-5]\d|6[0-4])G$/.test(mem)) return { error: '推奨メモリは 1G〜64G の形式で指定してください' };
+  v.memory = mem;
   return { value: v };
 }
 
@@ -115,7 +119,7 @@ const serialize = (r) => ({
   id: r.id, guildId: r.guild_id, name: r.name, description: r.description,
   address: r.address, altAddresses: r.alt_addresses ? r.alt_addresses.split('\n') : [], autoConnect: !!r.auto_connect, autoUpdate: r.auto_update !== 0,
   type: r.source_type, source: r.source, minecraft: r.minecraft,
-  loader: r.loader, loaderVersion: r.loader_version, packVersion: r.pack_version || '', updatedAt: r.updated_at,
+  loader: r.loader, loaderVersion: r.loader_version, packVersion: r.pack_version || '', memory: r.memory || '', updatedAt: r.updated_at,
 });
 
 module.exports = { validate, serialize, mojangVersions, LOADERS, parseFtbId, parseModrinthSlug, parseCurseforgeSlug };

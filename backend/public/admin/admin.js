@@ -120,6 +120,7 @@ function showForm(s) {
   form.loaderVersion.value = s?.loaderVersion || '';
   form.source.value = s?.source || '';
   resetVersions(s?.packVersion || '');
+  setMemory(s?.memory || '');
   if (s && VERSIONABLE.includes(s.type) && s.source) loadVersions(); // 編集時は、選べる一覧も読み込んでおく
   const isOld = s?.minecraft && !versions.some((v) => v.id === s.minecraft && v.type === 'release');
   $('#showAll').checked = !!isOld;
@@ -208,6 +209,18 @@ $('#testAddr').onclick = async () => {
   }
 };
 
+// 推奨メモリ。一覧にない値(APIなどで保存された値)も選択肢に残す
+function setMemory(v) {
+  const sel = form.memory;
+  if (v && ![...sel.options].some((o) => o.value === v)) {
+    const o = document.createElement('option');
+    o.value = v;
+    o.textContent = v.replace('G', ' GB');
+    sel.append(o);
+  }
+  sel.value = v;
+}
+
 // ---- サーバーの一覧(カード) ----
 function serverChips(s) {
   const chips = [];
@@ -222,6 +235,7 @@ function serverChips(s) {
     if (VERSIONABLE.includes(s.type)) add(s.packVersion ? 'バージョン指定' : '最新に自動追従', s.packVersion ? 'pin' : '');
     if (!s.autoUpdate) add('更新固定', 'pin');
   }
+  if (s.memory) add(`推奨メモリ ${s.memory.replace('G', ' GB')}`);
   return chips;
 }
 
@@ -369,6 +383,7 @@ form.onsubmit = async (e) => {
     name: form.name.value, description: form.description.value, address: form.address.value, altAddresses: form.altAddresses.value,
     autoConnect: form.autoConnect.checked, autoUpdate: form.autoUpdate.checked,
     packVersion: VERSIONABLE.includes(form.type.value) ? form.packVersion.value : '',
+    memory: form.memory.value,
     type: form.type.value, minecraft: form.minecraft.value,
     loader: form.loader.value, loaderVersion: form.loaderVersion.value, source: form.source.value,
   };
